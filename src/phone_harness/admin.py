@@ -222,7 +222,9 @@ def _check_signature():
         return (
             False,
             f"input signature expired {exp_utc:%Y-%m-%d %H:%M} UTC",
-            "Run phone-harness fix-input, then click Start in Sideloadly when "
+            # RESIGN_HINT: a setup that re-signs another way (not Sideloadly) names its own step.
+            config.get("RESIGN_HINT")
+            or "Run phone-harness fix-input, then click Start in Sideloadly when "
             "it says armed — the first sign after expiry starts a fresh 7 days.",
         )
     if left < timedelta(hours=48):

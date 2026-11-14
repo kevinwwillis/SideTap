@@ -617,3 +617,48 @@ def test_free_port_kills_only_a_go_ios_forwarder(monkeypatch):
     monkeypatch.setattr(device, "_pid_cmdline", lambda pid: "ios.exe forward 9100 9100 --udid x")
     device._free_port(9100)
     assert killed and killed[0][:2] == ["taskkill", "/F"]
+
+
+def test_on_linux_a_refused_sudo_is_named_when_tunneld_never_starts(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "linux")
+    _clock, _probes, _started = _tunnel_env(monkeypatch, listed_on_call=10_000, tunneld_up=False)
+
+    def run(cmd, **kw):
+        if cmd[0] == "sudo":
+            return _Refused()
+        return _Proc("inactive\n")
+
+    class _Refused(_Proc):
+        def __init__(self):
+            super().__init__("", returncode=1)
+            self.stderr = "sudo: a password is required"
+
+    monkeypatch.setattr(device.subprocess, "run", run)
+    with pytest.raises(device.DeviceError, match="a password is required"):
+        device.start_tunnel()
+
+
+def test_on_linux_a_systemctl_timeout_is_not_a_crash(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "linux")
+
+    def hang(cmd, **kw):
+        raise device.subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(device.subprocess, "run", hang)
+    proc = device._systemctl("restart")
+    assert proc.returncode == -1 and "restart" in device._tunneld_unit_error
+
+
+def test_on_linux_lan_exposure_reads_the_listening_sockets(monkeypatch):
+    import collections
+
+    import psutil
+
+    monkeypatch.setattr(device.sys, "platform", "linux")
+    Addr = collections.namedtuple("Addr", "ip port")
+    Conn = collections.namedtuple("Conn", "status laddr")
+    listening = [Conn(psutil.CONN_LISTEN, Addr("127.0.0.1", 8100))]
+    monkeypatch.setattr(psutil, "net_connections", lambda kind="tcp": listening)
+    assert device.port_exposed_to_lan(8100) is False
+    listening.append(Conn(psutil.CONN_LISTEN, Addr("0.0.0.0", 9100)))
+    assert device.port_exposed_to_lan(9100) is True

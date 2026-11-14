@@ -176,12 +176,28 @@ def _schtasks(*args: str) -> subprocess.CompletedProcess:
     )
 
 
+_tunneld_unit_error = ""  # why the last start or restart of tunneld's unit failed, for start_tunnel()
+
+
 def _systemctl(*args: str) -> subprocess.CompletedProcess:
-    """systemctl on tunneld's system unit; changes go through `sudo -n` (never prompts)."""
+    """systemctl on tunneld's system unit; changes go through `sudo -n` (never prompts).
+
+    A failure is kept in _tunneld_unit_error (sudo refused, unit missing, timed out)
+    so start_tunnel() can name it instead of only "did not start it"."""
+    global _tunneld_unit_error
     cmd = ["systemctl", *args, config.TUNNELD_UNIT]
     if args[0] not in ("is-active", "status"):
         cmd = ["sudo", "-n", *cmd]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        proc = subprocess.CompletedProcess(cmd, -1, "", str(exc))
+    if cmd[0] == "sudo":
+        _tunneld_unit_error = (
+            "" if proc.returncode == 0
+            else f"`{' '.join(cmd)}` failed: {(proc.stderr or proc.stdout or '').strip()[-300:]}"
+        )
+    return proc
 
 
 def _start_tunneld_task() -> None:
@@ -762,7 +778,9 @@ def start_tunnel() -> None:  # noqa: vulture  (called from admin.py/viewer.py, o
     if not link.tunneld_up():
         if sys.platform != "win32":
             raise DeviceError(
-                f"tunneld is not answering and its unit {config.TUNNELD_UNIT} did not start it. "
+                f"tunneld is not answering and its unit {config.TUNNELD_UNIT} did not start it"
+                + (f" ({_tunneld_unit_error})" if _tunneld_unit_error else "")
+                + ". "
                 f"Check it: systemctl status {config.TUNNELD_UNIT}; install it with "
                 "scripts/linux/install.sh in the ios-device-control repo."
             )
@@ -897,7 +915,19 @@ def port_exposed_to_lan(port: int) -> bool:  # noqa: vulture  (called from admin
     reachable by the whole LAN.
     """
     if sys.platform != "win32":
-        return False
+        import psutil
+
+        try:
+            conns = psutil.net_connections(kind="tcp")
+        except (psutil.Error, OSError):
+            return False
+        return any(
+            c.status == psutil.CONN_LISTEN
+            and c.laddr
+            and c.laddr.port == port
+            and c.laddr.ip not in ("127.0.0.1", "::1")
+            for c in conns
+        )
     for line in _netstat_ano_lines():
         parts = line.split()
         if (
