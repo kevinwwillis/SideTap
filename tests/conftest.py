@@ -42,3 +42,15 @@ def _no_live_phone_ports(monkeypatch):
         return connect(self, address)
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _windows_flags_exist(monkeypatch):
+    """Tests of the Windows branches set sys.platform to "win32", which then reaches
+    subprocess.CREATE_NO_WINDOW and friends; on Linux those constants do not exist.
+    They are given their Windows values so those branches run (stubbed) anywhere."""
+    import subprocess
+
+    for name, value in (("CREATE_NO_WINDOW", 0x08000000), ("CREATE_NEW_PROCESS_GROUP", 0x00000200)):
+        if not hasattr(subprocess, name):
+            monkeypatch.setattr(subprocess, name, value, raising=False)

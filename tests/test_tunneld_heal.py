@@ -170,6 +170,7 @@ def up_env(monkeypatch):
     the tunnel step (the device check fails), which is all this path needs."""
     runs = []
     state = {"tunneld_up": False, "task": "Ready"}
+    monkeypatch.setattr(device.sys, "platform", "win32")  # the scheduled-task path
 
     class DownClient:
         def __init__(self, *a, **k):

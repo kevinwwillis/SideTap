@@ -62,6 +62,9 @@ GO_IOS_AGENT_PORT = get("GO_IOS_AGENT_PORT", "28100") or "28100"
 # admin rights (it creates TUN interfaces). device.start_tunnel() starts it
 # when tunneld is not answering.
 TUNNELD_TASK = get("TUNNELD_TASK", "SideTap tunneld") or "SideTap tunneld"
+# Linux: the systemd system unit that runs tunneld as root (see the unit file
+# that installs it). device.start_tunnel() starts it with `sudo -n systemctl`.
+TUNNELD_UNIT = get("TUNNELD_UNIT", "sidetap-tunneld.service") or "sidetap-tunneld.service"
 
 
 # Optional overrides

@@ -87,10 +87,14 @@ def ios_path() -> str | None:
 
 
 def wda_sign_path() -> str | None:
-    """tools/wda-sign, built by scripts/build_wda_sign.ps1 next to the installer's ios.exe."""
+    """tools/wda-sign, built by scripts/build_wda_sign.ps1 next to the installer's ios.exe
+    (Windows) or by scripts/build_wda_sign.sh into ~/.local/bin (Linux)."""
     found = shutil.which("wda-sign")
     if found:
         return found
+    if sys.platform != "win32":
+        built = Path.home() / ".local" / "bin" / "wda-sign"
+        return str(built) if built.is_file() else None
     built = Path(os.environ.get("LOCALAPPDATA", "")) / "SideTap" / "bin" / "wda-sign.exe"
     return str(built) if built.is_file() else None
 
@@ -172,13 +176,30 @@ def _schtasks(*args: str) -> subprocess.CompletedProcess:
     )
 
 
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    """systemctl on tunneld's system unit; changes go through `sudo -n` (never prompts)."""
+    cmd = ["systemctl", *args, config.TUNNELD_UNIT]
+    if args[0] not in ("is-active", "status"):
+        cmd = ["sudo", "-n", *cmd]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+
 def _start_tunneld_task() -> None:
     """Start tunneld's task; end it first if it runs but tunneld never answers.
 
     The task is registered with MultipleInstances IgnoreNew, so /Run does
     nothing while a hung instance holds it. A tunneld that answers within the
-    longer probe is left alone: only a silent one is ended."""
+    longer probe is left alone: only a silent one is ended. On Linux the same
+    goes for its systemd unit: a silent but active unit is restarted."""
     if link.tunneld_up():
+        return
+    if sys.platform != "win32":
+        if _systemctl("is-active").stdout.strip() == "active":
+            if link.tunneld_up(timeout=_TUNNELD_HUNG_PROBE):
+                return  # slow, not hung
+            _systemctl("restart")
+        else:
+            _systemctl("start")
         return
     query = _schtasks("/Query", "/FO", "CSV", "/NH")
     if '"Running"' in (query.stdout or ""):
@@ -739,6 +760,12 @@ def start_tunnel() -> None:  # noqa: vulture  (called from admin.py/viewer.py, o
             return
         time.sleep(_TUNNEL_READY_POLL)
     if not link.tunneld_up():
+        if sys.platform != "win32":
+            raise DeviceError(
+                f"tunneld is not answering and its unit {config.TUNNELD_UNIT} did not start it. "
+                f"Check it: systemctl status {config.TUNNELD_UNIT}; install it with "
+                "scripts/linux/install.sh in the ios-device-control repo."
+            )
         raise DeviceError(
             f"tunneld is not answering and the '{config.TUNNELD_TASK}' task did not start it. "
             "Register the task from an admin PowerShell: powershell -ExecutionPolicy Bypass "
@@ -963,7 +990,9 @@ def sign_app(  # noqa: vulture  (used by signing.py)
     exe = wda_sign_path()
     if not exe:
         raise DeviceError(
-            "wda-sign not found. Build it: scripts/build_wda_sign.ps1 (needs Go)"
+            "wda-sign not found. Build it: scripts/build_wda_sign."
+            + ("ps1" if sys.platform == "win32" else "sh")
+            + " (needs Go)"
         )
     with tempfile.TemporaryDirectory(prefix="sidetap-sign-") as tmp:
         signed = Path(tmp) / Path(ipa).name

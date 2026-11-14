@@ -69,7 +69,7 @@ def test_a_failed_install_is_named(signer, monkeypatch, tmp_path):
 
 def test_missing_wda_sign_says_how_to_build_it(monkeypatch, tmp_path):
     monkeypatch.setattr(device, "wda_sign_path", lambda: None)
-    with pytest.raises(device.DeviceError, match="build_wda_sign.ps1"):
+    with pytest.raises(device.DeviceError, match=r"build_wda_sign\.(ps1|sh)"):
         device.sign_app(tmp_path / "a.ipa", tmp_path / "id.p12", tmp_path / "p.mobileprovision")
 
 

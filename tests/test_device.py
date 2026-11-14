@@ -373,11 +373,40 @@ def test_start_tunnel_returns_as_soon_as_a_tunnel_is_listed(monkeypatch):
 
 
 def test_start_tunnel_starts_the_tunneld_task_when_tunneld_is_down(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "win32")
     _clock, _probes, started = _tunnel_env(monkeypatch, listed_on_call=1, tunneld_up=False)
     device.start_tunnel()
     started = [c for c in started if "/Query" not in c]  # the task's status is read first
     assert started and started[0][:3] == ["schtasks", "/Run", "/TN"]
     assert started[0][3] == device.config.TUNNELD_TASK
+
+
+def test_on_linux_start_tunnel_starts_the_tunneld_unit(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "linux")
+    _clock, _probes, started = _tunnel_env(monkeypatch, listed_on_call=1, tunneld_up=False)
+    device.start_tunnel()
+    unit = device.config.TUNNELD_UNIT
+    assert started[:2] == [["systemctl", "is-active", unit], ["sudo", "-n", "systemctl", "start", unit]]
+
+
+def test_on_linux_a_hung_tunneld_unit_is_restarted(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "linux")
+    calls = []
+    monkeypatch.setattr(device.link, "tunneld_up", lambda timeout=3.0: False)
+    monkeypatch.setattr(device.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or _Proc("active\n"))
+    device._start_tunneld_task()
+    assert calls[-1] == ["sudo", "-n", "systemctl", "restart", device.config.TUNNELD_UNIT]
+
+
+def test_on_linux_a_slow_tunneld_unit_is_left_running(monkeypatch):
+    monkeypatch.setattr(device.sys, "platform", "linux")
+    calls = []
+    monkeypatch.setattr(device.link, "tunneld_up", lambda timeout=3.0: timeout > 3.0)
+    monkeypatch.setattr(device.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or _Proc("active\n"))
+    device._start_tunneld_task()
+    assert calls == [["systemctl", "is-active", device.config.TUNNELD_UNIT]]
 
 
 def test_start_tunnel_names_tunneld_when_it_never_comes_up(monkeypatch):
@@ -445,6 +474,7 @@ def test_our_relay_pid_is_recognised(monkeypatch, tmp_path):
 def test_down_stops_a_go_ios_runwda_left_from_before_the_tunneld_link(monkeypatch, tmp_path):
     # Its WDA was started without USE_IP and listens on every address: dropping
     # the pid file and leaving it running would keep it reachable from the LAN.
+    monkeypatch.setattr(device.sys, "platform", "win32")  # taskkill, never a real os.kill of pid 5150
     monkeypatch.setattr(device.config, "STATE_DIR", tmp_path)
     (tmp_path / "runwda.pid").write_text("5150", encoding="utf-8")
     monkeypatch.setattr(device, "ios_path", lambda: "C:/npm/ios.exe")
