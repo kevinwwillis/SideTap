@@ -187,7 +187,8 @@ def _check_wda_responding():
             "If the phone was asleep, wake it (side button) - the viewer restarts "
             "the link automatically. After a replug: click 'Restart link' (or run: "
             "phone-harness up). If it fails right after a working week, the "
-            "free-ID signature likely expired (7 days) - re-sign WDA in Sideloadly."
+            "free-ID signature likely expired (7 days): "
+            + (config.get("RESIGN_HINT") or "re-sign WDA in Sideloadly.")
         ),
     )
 
@@ -242,7 +243,9 @@ def _check_signature():
         return (
             True,
             f"input signature expires in {hours}h ({exp_utc:%Y-%m-%d %H:%M} UTC)"
-            " — input still works, and nothing can renew it early",
+            " — input still works"
+            # RESIGN_HINT: that setup's own re-sign can renew early; Sideloadly's cannot.
+            + ("" if config.get("RESIGN_HINT") else ", and nothing can renew it early"),
             "",
         )
     return (
